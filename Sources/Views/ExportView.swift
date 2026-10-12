@@ -23,7 +23,10 @@ struct PassportPhotoFile: Transferable {
     }
 
     static var transferRepresentation: some TransferRepresentation {
+        // Without a name, "Save to Files", Mail and AirDrop received a UUID-named `.jpeg`
+        // the customer had to find and rename before the government upload.
         DataRepresentation(exportedContentType: .jpeg) { $0.jpeg }
+            .suggestedFileName("passport-photo.jpg")
     }
 }
 
@@ -48,6 +51,11 @@ struct ExportView: View {
     /// are repeated here, on the screen that takes the money, because "Ready to export"
     /// under a green seal is an approval, and the app has not given one.
     var flagged: [String] = []
+    /// Machine checks that could not run on this photo. The review screen said "one couldn't
+    /// run — confirm it yourself" and offered "Continue to export"; this screen then said
+    /// "Ready to export" under a green seal, which is the approval the review screen had
+    /// just declined to give.
+    var unchecked: [String] = []
     var onDone: () -> Void
     var onRetake: () -> Void = {}
 
@@ -116,154 +124,23 @@ struct ExportView: View {
     }
 
     var body: some View {
-        VStack(spacing: 18) {
-            preview
-                .frame(maxHeight: 260)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-
-            if preparing {
-                ProgressView()
-                Text("Preparing your photo…")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else if isCropped, !flagged.isEmpty {
-                // Cropped correctly, but the photo carries an open finding. The size line is
-                // still true and still shown; the seal and the word "ready" are not.
-                Label("It may be rejected", systemImage: "exclamationmark.triangle.fill")
-                    .font(.title3.bold())
-                    .foregroundStyle(.orange)
-                ForEach(flagged, id: \.self) { finding in
-                    Text(finding)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                if let ui = renderedImage {
-                    Text("\(Int(ui.size.width)) × \(Int(ui.size.height)) px · cropped to size")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                Button("Retake against a plain wall — checks are free", action: onRetake)
-                    .font(.footnote)
-            } else if isCropped {
-                Text("Ready to export")
-                    .font(.title3.bold())
-                Text("Cropped to the correct square size for the online renewal upload.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                if let ui = renderedImage {
-                    // Show the real output size — reassures the user the file meets the
-                    // 600–1200px passport requirement, and is our own proof it's correct.
-                    Label("\(Int(ui.size.width)) × \(Int(ui.size.height)) px",
-                          systemImage: "checkmark.seal.fill")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.green)
-                }
-            } else {
-                Text("Couldn't prepare the photo")
-                    .font(.title3.bold())
-                Text("We couldn't crop this photo to passport size. Please retake it.")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-                if let failureReason {
-                    Text(failureReason)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                        .textSelection(.enabled)
-                }
-                Button("Retake photo", action: onRetake)
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, 4)
+        // Scrolls, with the purchase/share controls pinned below. As one fixed stack the
+        // flagged paywall variant — preview, warning, findings, Unlock, Restore, legal links —
+        // overflowed an iPhone SE, and SwiftUI clips an overfull stack at both ends, so
+        // "Restore purchase" and the Privacy Policy link were the parts that vanished.
+        ScrollView {
+            VStack(spacing: 18) {
+                statusBlock
             }
-
-            Spacer()
-
-            if preparing || !isCropped {
-                // No purchase until there is a prepared photo — but restore is not a purchase.
-                // Apple requires a non-consumable's restore to be reachable, and it used to
-                // live inside the branch below, so a returning customer who had reinstalled
-                // had to shoot a photo that passed every check and cropped successfully before
-                // any restore control existed at all.
-                if unlocked {
-                    Label("Export unlocked", systemImage: "checkmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else {
-                    restoreButton
-                }
-                // The error used to be shown only in the paywall branch below, so a restore that
-                // failed here — while preparing, or after "Couldn't prepare the photo" — said
-                // nothing at all.
-                if let message = store.errorMessage {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .multilineTextAlignment(.center)
-                }
-            } else if unlocked {
-                if let ui = renderedImage, let file = exportFile {
-                    ShareLink(item: file,
-                              preview: SharePreview("Passport photo", image: Image(uiImage: ui))) {
-                        Label("Save / Share", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                    }
-                    .buttonStyle(.borderedProminent)
-                } else if let ui = renderedImage {
-                    // Encoding failed — share the image the old way rather than show nothing.
-                    ShareLink(item: Image(uiImage: ui),
-                              preview: SharePreview("Passport photo", image: Image(uiImage: ui))) {
-                        Label("Save / Share", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                // Done discards the photo — `onDone` clears the session. `ShareLink` gives
-                // no completion callback, so the app cannot tell whether the user actually
-                // saved anything first. The label therefore asks the user to assert it rather
-                // than the app assuming it.
-                Button("I've saved it — done") {
-                    renderedImage = nil
-                    exportFile = nil
-                    onDone()
-                }
-            } else {
-                Button {
-                    Task {
-                        isPurchasing = true
-                        _ = await store.purchase()
-                        isPurchasing = false
-                    }
-                } label: {
-                    Text(purchaseButtonTitle)
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isPurchasing)
-
-                restoreButton
-
-                Text("One-time · no subscription")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                LegalLinksView()
-
-                if let message = store.errorMessage {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .multilineTextAlignment(.center)
-                }
-            }
+            .padding()
         }
-        .padding()
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 12) {
+                actions
+            }
+            .padding()
+            .background(.bar)
+        }
         .navigationTitle("Export")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -278,6 +155,178 @@ struct ExportView: View {
         .onDisappear {
             renderedImage = nil
             exportFile = nil
+        }
+    }
+
+    /// The preview and the one sentence about the photo's state.
+    @ViewBuilder
+    private var statusBlock: some View {
+        preview
+            .frame(maxHeight: 260)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+        if preparing {
+            ProgressView()
+            Text("Preparing your photo…")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else if isCropped, !flagged.isEmpty {
+            // Cropped correctly, but the photo carries an open finding. The size line is
+            // still true and still shown; the seal and the word "ready" are not.
+            Label("It may be rejected", systemImage: "exclamationmark.triangle.fill")
+                .font(.title3.bold())
+                .foregroundStyle(.orange)
+            ForEach(flagged, id: \.self) { finding in
+                Text(finding)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            if let ui = renderedImage {
+                Text("\(Int(ui.size.width)) × \(Int(ui.size.height)) px · cropped to size")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Button("Retake against a plain wall — checks are free", action: onRetake)
+                .font(.footnote)
+        } else if isCropped, !unchecked.isEmpty {
+            // Cropped correctly, every check that ran passed, and at least one could not
+            // run. The size is a fact and keeps its line; the seal is an approval and
+            // does not appear.
+            Text(unchecked.count == 1
+                 ? "Ready to export — one thing to confirm yourself"
+                 : "Ready to export — a few things to confirm yourself")
+                .font(.title3.bold())
+                .multilineTextAlignment(.center)
+            ForEach(unchecked, id: \.self) { question in
+                Label(question, systemImage: "questionmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+            }
+            if let ui = renderedImage {
+                Text("\(Int(ui.size.width)) × \(Int(ui.size.height)) px · cropped to size")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+        } else if isCropped {
+            Text("Ready to export")
+                .font(.title3.bold())
+            Text("Cropped to the correct square size for the online renewal upload.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if let ui = renderedImage {
+                // Show the real output size — reassures the user the file meets the
+                // 600–1200px passport requirement, and is our own proof it's correct.
+                Label("\(Int(ui.size.width)) × \(Int(ui.size.height)) px",
+                      systemImage: "checkmark.seal.fill")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.green)
+            }
+        } else {
+            Text("Couldn't prepare the photo")
+                .font(.title3.bold())
+            Text("We couldn't crop this photo to passport size. Please retake it.")
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .multilineTextAlignment(.center)
+            if let failureReason {
+                Text(failureReason)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                    .textSelection(.enabled)
+            }
+            Button("Retake photo", action: onRetake)
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 4)
+        }
+    }
+
+    /// Restore, purchase, or share — whichever this photo and this customer are at.
+    @ViewBuilder
+    private var actions: some View {
+        if preparing || !isCropped {
+            // No purchase until there is a prepared photo — but restore is not a purchase.
+            // Apple requires a non-consumable's restore to be reachable, and it used to
+            // live inside the branch below, so a returning customer who had reinstalled
+            // had to shoot a photo that passed every check and cropped successfully before
+            // any restore control existed at all.
+            if unlocked {
+                Label("Export unlocked", systemImage: "checkmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                restoreButton
+            }
+            // The error used to be shown only in the paywall branch below, so a restore that
+            // failed here — while preparing, or after "Couldn't prepare the photo" — said
+            // nothing at all.
+            if let message = store.errorMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
+        } else if unlocked {
+            if let ui = renderedImage, let file = exportFile {
+                ShareLink(item: file,
+                          preview: SharePreview("Passport photo", image: Image(uiImage: ui))) {
+                    Label("Save / Share", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                }
+                .buttonStyle(.borderedProminent)
+            } else if let ui = renderedImage {
+                // Encoding failed — share the image the old way rather than show nothing.
+                ShareLink(item: Image(uiImage: ui),
+                          preview: SharePreview("Passport photo", image: Image(uiImage: ui))) {
+                    Label("Save / Share", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            // Done discards the photo — `onDone` clears the session. `ShareLink` gives
+            // no completion callback, so the app cannot tell whether the user actually
+            // saved anything first. The label therefore asks the user to assert it rather
+            // than the app assuming it.
+            Button("I've saved it — done") {
+                renderedImage = nil
+                exportFile = nil
+                onDone()
+            }
+        } else {
+            Button {
+                Task {
+                    isPurchasing = true
+                    _ = await store.purchase()
+                    isPurchasing = false
+                }
+            } label: {
+                Text(purchaseButtonTitle)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(isPurchasing)
+
+            restoreButton
+
+            Text("One-time · no subscription")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            LegalLinksView()
+
+            if let message = store.errorMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
         }
     }
 

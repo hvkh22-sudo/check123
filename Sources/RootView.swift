@@ -35,6 +35,9 @@ struct RootView: View {
     @State private var analysisTask: Task<Void, Never>?
     @State private var analysisGeneration = UUID()
     @State private var previousPathCount = 0
+    /// The route most recently pushed by `push(_:)`; cleared whenever the stack shrinks, so
+    /// the same screen can be pushed again after going back.
+    @State private var lastPushed: Route?
 
     private let engine: ComplianceEngine = VisionComplianceEngine()
 
@@ -42,7 +45,7 @@ struct RootView: View {
         case documentType, capture, review, adjust
         /// Findings the user exported past travel to the last screen too — by value, because
         /// the session (and the report with them) is discarded before this screen appears.
-        case done(flagged: [String])
+        case done(flagged: [String], unchecked: [String])
         // The guide positions travel WITH the navigation value, not through separate @State,
         // so the crop can never run with stale (0,0) guides — the "head span too small (0px)"
         // failure. Rounded to keep the value stably Hashable.
@@ -51,11 +54,11 @@ struct RootView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            IntroView(onStart: { path.append(Route.documentType) })
+            IntroView(onStart: { push(.documentType) })
                 .navigationDestination(for: Route.self) { route in
                     switch route {
                     case .documentType:
-                        DocumentTypeView(onContinue: { path.append(Route.capture) })
+                        DocumentTypeView(onContinue: { push(.capture) })
                     case .capture:
                         CaptureView(onPhoto: { image in
                             startCheck(image)
@@ -66,7 +69,7 @@ struct RootView: View {
                         // the first thing the owner hit on a real device.
                         if let report {
                             ComplianceReviewView(report: report,
-                                                 onContinue: { path.append(Route.adjust) },
+                                                 onContinue: { push(.adjust) },
                                                  onRetake: { restartAtCapture() })
                         } else if isAnalyzing {
                             VStack(spacing: 14) {
@@ -100,8 +103,8 @@ struct RootView: View {
                                          suggestedChinY: report?.suggestedChinY,
                                          onRecheck: { crownY, chinY in
                             // Carry the guides in the navigation value itself.
-                            path.append(Route.export(crownY: Double(crownY), chinY: Double(chinY),
-                                                     centerX: report?.suggestedCenterX ?? 0.5))
+                            push(.export(crownY: Double(crownY), chinY: Double(chinY),
+                                         centerX: report?.suggestedCenterX ?? 0.5))
                         },
                                          onRetake: { restartAtCapture() })
                     case .export(let cy, let chy, let cx):
@@ -113,16 +116,18 @@ struct RootView: View {
                                    // this the export screen said "Ready to export" under a green
                                    // seal for a photo the previous screen had just flagged.
                                    flagged: flaggedFindings,
+                                   unchecked: uncheckedFindings,
                                    onDone: {
                                        // Read before the discard below clears the report.
                                        let flagged = flaggedFindings
+                                       let unchecked = uncheckedFindings
                                        discardSensitiveSession()
                                        path = NavigationPath()
-                                       path.append(Route.done(flagged: flagged))
+                                       path.append(Route.done(flagged: flagged, unchecked: unchecked))
                                    },
                                    onRetake: { restartAtCapture() })
-                    case .done(let flagged):
-                        DoneView(flagged: flagged, onRestart: {
+                    case .done(let flagged, let unchecked):
+                        DoneView(flagged: flagged, unchecked: unchecked, onRestart: {
                             // A flagged export's button says "Take a new photo" — so it goes
                             // to the camera, not back to the intro.
                             if flagged.isEmpty {
@@ -156,6 +161,7 @@ struct RootView: View {
                 currentPathCount: count,
                 hasSensitiveData: capturedImage != nil || report != nil || isAnalyzing
             )
+            if count < previousPathCount { lastPushed = nil }
             previousPathCount = count
             if shouldDiscard {
                 discardSensitiveSession()
@@ -167,6 +173,22 @@ struct RootView: View {
     /// travels — no measurement, no image — so nothing sensitive outlives the session.
     private var flaggedFindings: [String] {
         report?.results.filter(\.isAdvisoryConcern).map(\.message) ?? []
+    }
+
+    /// Machine checks that could not run — the review screen's "one couldn't run, confirm it
+    /// yourself". Carried forward the same way, so Export and Done do not promote a
+    /// partially checked photo to "Passed".
+    private var uncheckedFindings: [String] {
+        report?.uncheckedMachineRules.map(\.message) ?? []
+    }
+
+    /// Pushes a route unless it is already on top. A quick double tap on "Looks good — export"
+    /// or on Adjust's Continue pushed the same screen twice — two Adjust screens to go back
+    /// through, or two Export screens each creating a `Store` and rendering the crop.
+    private func push(_ route: Route) {
+        guard lastPushed != route else { return }
+        lastPushed = route
+        path.append(route)
     }
 
     private func startCheck(_ image: CIImage) {
@@ -248,7 +270,7 @@ struct RootView: View {
                         continuation.resume(returning: ComplianceReport(
                             results: [RuleResult(id: "engine.timeout", status: .verifiedFail,
                                                  measured: nil, unit: nil,
-                                                 message: "Checking took too long — please retake in better light.")],
+                                                 message: "Checking took too long on this phone — try again, or choose the photo from your library.")],
                             engineVersion: "timeout"))
                     }
                 }

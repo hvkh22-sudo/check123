@@ -6,9 +6,16 @@ on:
     branches: [ main ]
   workflow_dispatch: {}
 
+# Read-only token for every job. Nothing here writes to the repository, and a
+# pull-request build must not be able to.
+permissions:
+  contents: read
+
 jobs:
   build-test:
     runs-on: macos-26
+    # A wedged simulator used to hold the runner for the six-hour default.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -56,6 +63,7 @@ jobs:
     needs: build-test
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
+    timeout-minutes: 60
     environment: testflight
     permissions:
       contents: read
@@ -101,8 +109,11 @@ jobs:
               exit 1
             fi
           done
-          # Accept either base64 or raw PEM in the secret.
-          printf '%s' "$ASC_KEY_P8" | tr -d '\r\n ' | base64 --decode > asc_key.p8 2>/dev/null
+          # Accept either base64 or raw PEM in the secret. The `|| true` matters: GitHub runs
+          # this step under `bash -e`, and with `pipefail` a raw-PEM secret makes `base64`
+          # fail and the shell exit right here — before the raw-PEM fallback on the next
+          # line, which existed for exactly that case, ever ran.
+          printf '%s' "$ASC_KEY_P8" | tr -d '\r\n ' | base64 --decode > asc_key.p8 2>/dev/null || true
           if ! grep -q "BEGIN PRIVATE KEY" asc_key.p8; then
             printf '%s\n' "$ASC_KEY_P8" > asc_key.p8
           fi
