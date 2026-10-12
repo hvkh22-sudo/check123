@@ -23,10 +23,11 @@ struct PassportPhotoFile: Transferable {
     }
 
     static var transferRepresentation: some TransferRepresentation {
-        // Without a name, "Save to Files", Mail and AirDrop received a UUID-named `.jpeg`
-        // the customer had to find and rename before the government upload.
+        // "Save to Files", Mail and AirDrop receive a UUID-named `.jpeg`. The fix —
+        // `.suggestedFileName("passport-photo.jpg")` — is iOS 17 only, and this app ships for
+        // iOS 16; the alternative, a `FileRepresentation`, would write the photo to disk,
+        // which nothing in this app does. Revisit when the deployment target moves.
         DataRepresentation(exportedContentType: .jpeg) { $0.jpeg }
-            .suggestedFileName("passport-photo.jpg")
     }
 }
 
@@ -180,6 +181,14 @@ struct ExportView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+            }
+            // A photo can carry both a warning and a check that did not run; the second
+            // must not disappear behind the first.
+            ForEach(unchecked, id: \.self) { question in
+                Label(question, systemImage: "questionmark.circle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
             }
             if let ui = renderedImage {
                 Text("\(Int(ui.size.width)) × \(Int(ui.size.height)) px · cropped to size")

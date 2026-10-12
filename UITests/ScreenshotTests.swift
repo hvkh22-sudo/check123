@@ -131,7 +131,10 @@ final class ScreenshotTests: XCTestCase {
         // 6 — Export / paywall.
         if app.navigationBars["Export"].waitForExistence(timeout: 25) {
             // Wait past "Preparing your photo…" so the shot shows the real result.
-            _ = app.staticTexts["Ready to export"].waitForExistence(timeout: 25)
+            // Prefix match: the line reads "Ready to export — one thing to confirm yourself"
+            // when a check could not run on the sample photo.
+            _ = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ready to export'"))
+                .firstMatch.waitForExistence(timeout: 25)
             try shoot("06-export")
         } else {
             manifest.append("SKIPPED 06-export — the export screen never appeared.")

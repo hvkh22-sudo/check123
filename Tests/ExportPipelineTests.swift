@@ -21,11 +21,12 @@ final class ExportPipelineTests: XCTestCase {
         XCTAssertEqual(result.extent.height, ExportPipeline.outputSize)
     }
 
-    /// `side × (1200 / side)` is 1200.0000000000002 for 32 of the possible crop sides between
-    /// 600 and 2400 px, and Core Image rounds a fractional extent outward — so these crops used
-    /// to render 1201 × 1201, one pixel over the uploader's ceiling, and the `accuracy: 1`
-    /// the size assertions carried was exactly wide enough to let it through. The extent is
-    /// now pinned; this pins it in turn, on a side (1117) that reproduces the float error.
+    /// `side × (1200 / side)` misses 1200 by one ulp for 32 of the possible crop sides between
+    /// 600 and 2400 px; for the 18 that land just over (1101, 1117, 1131, …), Core Image's
+    /// outward rounding of a fractional extent rendered 1201 × 1201, one pixel over the
+    /// uploader's ceiling, and the `accuracy: 1` the size assertions carried was exactly wide
+    /// enough to let it through. The extent is now pinned; this pins it in turn, on a side
+    /// (1117) that reproduces the "over" case — the one that produced a wrong file.
     func testOutputIsExactlyTheOutputSizeOnASideThatDoesNotScaleCleanly() throws {
         let source = sourceImage(width: 1800, height: 2400)
         // head 0.25 → 0.5479 of 2400 px = 714.96 px; / 0.64 = 1117.1 → side 1117.
