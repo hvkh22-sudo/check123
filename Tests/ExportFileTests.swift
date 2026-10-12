@@ -48,7 +48,7 @@ final class ExportFileTests: XCTestCase {
         let width = try XCTUnwrap(props[kCGImagePropertyPixelWidth] as? Int)
         let height = try XCTUnwrap(props[kCGImagePropertyPixelHeight] as? Int)
         XCTAssertEqual(width, height)
-        XCTAssertEqual(Double(width), Double(ExportPipeline.outputSize), accuracy: 1)
+        XCTAssertEqual(width, Int(ExportPipeline.outputSize))
         XCTAssertLessThan(file.jpeg.count, 10 * 1024 * 1024, "The uploader's ceiling is 10 MB.")
     }
 }

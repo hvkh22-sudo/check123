@@ -244,8 +244,16 @@ enum ExportPipeline {
         }
 
         let scale = outputSize / CGFloat(cropped.width)
+        // `side × (1200 / side)` is not always exactly 1200 in floating point: for 32 of the
+        // possible crop sides between 600 and 2400 (1101, 1117, 1131, …) it comes out as
+        // 1200.0000000000002. Core Image rounds a fractional extent *outward* when it renders,
+        // so those exports came back 1201 × 1201 — above the uploader's 1200 px ceiling, under
+        // a green seal that printed "1201 × 1201 px". Pin the extent to the exact square; the
+        // intersection never drops a real pixel because the scaled image covers the target.
+        let target = CGRect(x: 0, y: 0, width: outputSize, height: outputSize)
         let out = CIImage(cgImage: cropped)
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            .cropped(to: target)
         return (out, nil)
     }
 }

@@ -42,6 +42,10 @@ struct VisionComplianceEngine: ComplianceEngine {
     /// "isn't plain", the screen said "passed", and the export sold. Above
     /// `PassportRules.bgOutlierFractionHard` there is no shadow story left to tell.
     static func backgroundStatus(for result: BackgroundAnalyzer.Result) -> RuleStatus {
+        // A wall that is too dark or too coloured is a verified failure whichever sentence the
+        // analyser chose to show. The sentence is ranked by relative margin, and a few per cent
+        // of clutter outranks any darkness, so the grade cannot be read back off the reason.
+        if result.hardFailure { return .verifiedFail }
         if result.reason == .notPlain,
            let share = result.outlierFraction, share.isFinite,
            share >= PassportRules.bgOutlierFractionHard {

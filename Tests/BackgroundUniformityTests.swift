@@ -26,12 +26,38 @@ final class BackgroundUniformityTests: XCTestCase {
              + Array(repeating: wall ?? self.wall, count: count - objectCount)
     }
 
-    /// An evenly lit wall, or an unevenly lit one: luminance ramps across `range`.
+    /// Where sample `i` of a 40-wide grid sits, as the real sampler reports it.
+    private func gridPosition(_ i: Int, count: Int) -> (x: Double, y: Double) {
+        let rows = max(1, count / 40)
+        return ((Double(i % 40) + 0.5) / 40, (Double(i / 40) + 0.5) / Double(rows))
+    }
+
+    /// An evenly lit wall, or an unevenly lit one: luminance ramps across `range` from left
+    /// to right, with the grid positions the sampler always supplies — the lighting trend is
+    /// removed by position, so a ramp without positions is not the case this models.
     private func gradient(center: Double, range: Double,
                           count: Int = 1000) -> [BackgroundAnalyzer.Sample] {
         (0..<count).map { i in
-            let v = center + (Double(i) / Double(count - 1) - 0.5) * range
-            return BackgroundAnalyzer.Sample(r: v, g: v, b: v * 0.99)
+            let p = gridPosition(i, count: count)
+            let v = center + (p.x - 0.5) * range
+            return BackgroundAnalyzer.Sample(r: v, g: v, b: v * 0.99, x: p.x, y: p.y)
+        }
+    }
+
+    /// A wall lit from one side with an object standing in the middle of the ramp: the wall
+    /// runs `center ± range/2` left to right, and every sample with `x` in `objectX` is the
+    /// object instead.
+    private func rampedWall(center: Double, range: Double,
+                            object: BackgroundAnalyzer.Sample,
+                            objectX: Range<Double>,
+                            count: Int = 1000) -> [BackgroundAnalyzer.Sample] {
+        (0..<count).map { i in
+            let p = gridPosition(i, count: count)
+            if objectX.contains(p.x) {
+                return BackgroundAnalyzer.Sample(r: object.r, g: object.g, b: object.b, x: p.x, y: p.y)
+            }
+            let v = center + (p.x - 0.5) * range
+            return BackgroundAnalyzer.Sample(r: v, g: v, b: v * 0.99, x: p.x, y: p.y)
         }
     }
 
@@ -117,6 +143,40 @@ final class BackgroundUniformityTests: XCTestCase {
     func testEvenlyRampedLightingPasses() {
         let result = verdict(gradient(center: 0.82, range: 0.52))
         XCTAssertTrue(result.ok, "A lit-from-one-side wall must not be called cluttered. Got: \(result.message)")
+    }
+
+    /// The build-132 scene on an ordinary side-lit wall. The band used to scale with the
+    /// wall's own spread and had no ceiling: a ±0.20 ramp widened it to ~0.38, and a mid-grey
+    /// rail covering a fifth of the background sat inside it as "wall". With the lighting
+    /// trend removed the rail stands out by its full height and the finding is hard.
+    func testObjectOnASideLitWallIsStillCaught() {
+        let s = BackgroundAnalyzer.stats(samples: rampedWall(
+            center: 0.80, range: 0.40,
+            object: .init(r: 0.50, g: 0.50, b: 0.50), objectX: 0.4..<0.6))
+        XCTAssertLessThanOrEqual(s.stdDev, PassportRules.bgUniformityMax,
+                                 "Spread does not see this ramp; it is inside the uniformity threshold.")
+        XCTAssertGreaterThanOrEqual(s.outlierFraction, PassportRules.bgOutlierFractionHard,
+                                    "A fifth of the wall is a rail. Got \(s.outlierFraction) at band \(s.outlierThreshold).")
+        let result = BackgroundAnalyzer.verdict(for: s)
+        XCTAssertEqual(result.reason, .notPlain)
+        XCTAssertEqual(VisionComplianceEngine.backgroundStatus(for: result), .verifiedFail)
+    }
+
+    /// The same ramp with nothing on it stays plain: the trend is lighting, not an object.
+    func testTheRampAloneIsNotAnObject() {
+        let s = BackgroundAnalyzer.stats(samples: gradient(center: 0.80, range: 0.40))
+        XCTAssertEqual(s.outlierFraction, 0, accuracy: 0.005)
+        XCTAssertTrue(BackgroundAnalyzer.verdict(for: s).ok)
+    }
+
+    /// The band has a ceiling now, so even a wall whose lighting a plane cannot model keeps
+    /// a mid-grey object visible. Measured without positions, which disables the trend fit.
+    func testTheBandNeverStretchesPastItsCeiling() {
+        let s = BackgroundAnalyzer.stats(samples: (0..<1000).map { i in
+            let v = 0.82 + (Double(i) / 999 - 0.5) * 0.52
+            return BackgroundAnalyzer.Sample(r: v, g: v, b: v * 0.99)
+        })
+        XCTAssertLessThanOrEqual(s.outlierThreshold, PassportRules.bgOutlierBandMax)
     }
 
     /// A light switch or socket is small. It must not condemn the photo.

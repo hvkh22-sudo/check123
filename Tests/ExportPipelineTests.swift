@@ -17,8 +17,25 @@ final class ExportPipelineTests: XCTestCase {
         let result = try XCTUnwrap(
             ExportPipeline.makePassportImage(from: source, crownY: 0.20, chinY: 0.55))
 
-        XCTAssertEqual(result.extent.width, ExportPipeline.outputSize, accuracy: 1)
-        XCTAssertEqual(result.extent.height, ExportPipeline.outputSize, accuracy: 1)
+        XCTAssertEqual(result.extent.width, ExportPipeline.outputSize)
+        XCTAssertEqual(result.extent.height, ExportPipeline.outputSize)
+    }
+
+    /// `side × (1200 / side)` is 1200.0000000000002 for 32 of the possible crop sides between
+    /// 600 and 2400 px, and Core Image rounds a fractional extent outward — so these crops used
+    /// to render 1201 × 1201, one pixel over the uploader's ceiling, and the `accuracy: 1`
+    /// the size assertions carried was exactly wide enough to let it through. The extent is
+    /// now pinned; this pins it in turn, on a side (1117) that reproduces the float error.
+    func testOutputIsExactlyTheOutputSizeOnASideThatDoesNotScaleCleanly() throws {
+        let source = sourceImage(width: 1800, height: 2400)
+        // head 0.25 → 0.5479 of 2400 px = 714.96 px; / 0.64 = 1117.1 → side 1117.
+        let result = try XCTUnwrap(
+            ExportPipeline.makePassportImage(from: source, crownY: 0.25, chinY: 0.5479))
+        XCTAssertEqual(result.extent, CGRect(x: 0, y: 0,
+                                             width: ExportPipeline.outputSize,
+                                             height: ExportPipeline.outputSize))
+        XCTAssertEqual(result.extent, result.extent.integral,
+                       "a fractional extent would round out past 1200 px when rendered")
     }
 
     func testOutputSizeIsInsideTheAllowedPixelRange() throws {
@@ -59,8 +76,8 @@ final class ExportPipelineTests: XCTestCase {
         // Crown at the very top: naive maths would place the crop above the image.
         let result = try XCTUnwrap(
             ExportPipeline.makePassportImage(from: source, crownY: 0.0, chinY: 0.30))
-        XCTAssertEqual(result.extent.width, ExportPipeline.outputSize, accuracy: 1)
-        XCTAssertEqual(result.extent.height, ExportPipeline.outputSize, accuracy: 1)
+        XCTAssertEqual(result.extent.width, ExportPipeline.outputSize)
+        XCTAssertEqual(result.extent.height, ExportPipeline.outputSize)
     }
 
     /// This test used to assert the opposite, and in doing so pinned a defect in place.
@@ -110,7 +127,7 @@ final class ExportPipelineTests: XCTestCase {
         let result = try XCTUnwrap(
             ExportPipeline.makePassportImage(from: source, crownY: 0.20, chinY: 0.7175),
             "69% is inside the compliant band and must still be exportable")
-        XCTAssertEqual(result.extent.width, ExportPipeline.outputSize, accuracy: 1)
+        XCTAssertEqual(result.extent.width, ExportPipeline.outputSize)
     }
 
     /// The measurement itself, independent of any image: this is what was never computed.

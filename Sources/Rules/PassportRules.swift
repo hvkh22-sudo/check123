@@ -75,6 +75,17 @@ enum PassportRules {
     /// own photographs before release.
     static let bgOutlierFloor = 0.07
 
+    /// The widest that band is ever allowed to get.
+    ///
+    /// The band scales with the wall's own variation and had no ceiling, so a wall lit from
+    /// one side could stretch it until a mid-grey bed rail in the middle of the ramp was
+    /// indistinguishable from the wall — the build-132 scene, on an ordinary side-lit wall.
+    /// The lighting trend is now removed before the band is measured, which keeps the band
+    /// narrow on a ramped wall; this ceiling is the backstop for lighting a plane cannot
+    /// model. Wide enough that a textured wall still has room, narrow enough that nothing
+    /// between a white wall and a mid-grey object can hide inside it.
+    static let bgOutlierBandMax = 0.25
+
     /// Share of background samples allowed to be outliers before the background reads as
     /// not plain. Small, because a passport background must be empty: at 2% of a 40x40 grid
     /// this still tolerates a light switch, while catching a coat mostly hidden behind the
