@@ -42,6 +42,10 @@ struct VisionComplianceEngine: ComplianceEngine {
     /// "isn't plain", the screen said "passed", and the export sold. Above
     /// `PassportRules.bgOutlierFractionHard` there is no shadow story left to tell.
     static func backgroundStatus(for result: BackgroundAnalyzer.Result) -> RuleStatus {
+        // A wall that is too dark or too coloured is a verified failure whichever sentence the
+        // analyser chose to show. The sentence is ranked by relative margin, and a few per cent
+        // of clutter outranks any darkness, so the grade cannot be read back off the reason.
+        if result.hardFailure { return .verifiedFail }
         if result.reason == .notPlain,
            let share = result.outlierFraction, share.isFinite,
            share >= PassportRules.bgOutlierFractionHard {
@@ -244,7 +248,8 @@ struct VisionComplianceEngine: ComplianceEngine {
             status: Self.backgroundStatus(for: bg),
             measured: bgMeasure.value, unit: bgMeasure.unit,
             message: bg.message,
-            diagnostic: Self.backgroundDiagnostic(for: bg)))
+            // Built only where it can be shown; a release build never holds the string.
+            diagnostic: BuildChannel.showsCalibration ? Self.backgroundDiagnostic(for: bg) : nil))
 
         // Still honest user-confirm items (not machine-verifiable)
         results.append(RuleResult(id: "face.glasses", status: .confirm, measured: nil, unit: nil,
@@ -299,5 +304,8 @@ struct VisionComplianceEngine: ComplianceEngine {
 
 private extension Double {
     /// Clamps to the 0...1 fraction range used for guide positions.
-    func clamped01() -> Double { Swift.min(Swift.max(self, 0), 1) }
+    /// A non-finite value clamps to the midpoint rather than passing through as NaN: both
+    /// comparisons against NaN are false, so `min(max(nan, 0), 1)` is NaN, and a NaN crown or
+    /// centre would otherwise ride along in the navigation value.
+    func clamped01() -> Double { isFinite ? Swift.min(Swift.max(self, 0), 1) : 0.5 }
 }

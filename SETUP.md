@@ -1,31 +1,26 @@
-# PassCheck — Setup (owner steps to get the first cloud build running)
+# Setup — what is already done, and the one thing that is not automated
 
-This folder is a ready-to-push iOS app skeleton. It builds in the cloud (GitHub Actions macOS) — **no Mac needed.** The Swift here was authored on Windows and is **not yet compiled**; the first CI run verifies it (small first-run fixes are normal and expected).
+Everything in this file used to be a to-do list for the first cloud build. It is all done:
 
-## What YOU do (the account/paid parts — I can't do these for you)
-1. **Apple Developer Program — $99/yr** (tab already opened). Enroll with your Apple ID. After enrolling, copy your **Team ID** from the Membership page.
-2. **GitHub** (tab already opened). Create/confirm an account, then create a **new private repo** named `passcheck`.
-3. **iPhone** — confirm you have one (needed later to test the camera/Vision features via TestFlight).
+- Apple Developer Program enrolled; Team ID `645SRC2PTY` is in `project.yml`.
+- Repository `hvkh22-sudo/check123` exists; every push and pull request builds and runs the unit
+  tests on GitHub Actions (`macos-26`, XcodeGen). No Mac is involved anywhere.
+- App Store Connect API key and the three `testflight` environment secrets are in place.
+- Export compliance is declared in the build (`ITSAppUsesNonExemptEncryption = NO`).
 
-## Then tell me two things
-- Your **GitHub username** (so I finalize the repo/CI details).
-- Your **Apple Team ID** (I'll drop it into `project.yml` → `DEVELOPMENT_TEAM`).
+## Shipping a build
+`TESTFLIGHT_SETUP.md` — Run workflow, then **Review deployments → Approve**. Both clicks are the
+owner's; nothing is uploaded without them, and App Store submission is always done by hand in
+App Store Connect.
 
-## Push this folder to your repo (I'll give exact commands, or run these)
-From `apps/passport-photo/ios/PassCheck/`:
-```
-git init -b main
-git add .
-git commit -m "PassCheck skeleton"
-git remote add origin https://github.com/<your-username>/passcheck.git
-git push -u origin main   # (push is your call — the studio never pushes without your OK)
-```
-The moment it's pushed, GitHub Actions runs `.github/workflows/ios.yml` → generates the Xcode project, builds, and runs the tests. We read the result and fix anything the first build surfaces.
+## Working without a Mac
+- Code is authored anywhere; the compiler is CI. A failing build surfaces its errors as annotations
+  on the run page.
+- Changes go through a pull request so `build-test` has run before they reach `main`.
+- The one local tool is `AUTO-PUSH.bat` on the owner's PC, which pushes the local working copy
+  to GitHub; it must be running for pushes made from the studio to arrive.
 
-## What happens after the first green build
-- Gate 4 (architecture) is effectively proven buildable → we start **B1: the head-height (R-A) accuracy spike** (the #1 technical risk) against the sample set (`../../qa/SAMPLE_SET_SPEC.md`), then build the screens per `../../design/UX_SPEC.md`.
-- TestFlight (to test on your iPhone) needs signing secrets — a later, separate step documented in `../CI_SETUP.md`. Upload always stays manual.
-
-## Cost recap
-- Apple Developer: $99/yr (the only mandatory spend now).
-- GitHub Actions: free tier likely covers a small app; overage ~$0.06/min. Effective all-in ≈ $8–15/mo.
+## Cost
+- Apple Developer: $99/yr.
+- GitHub Actions: macOS minutes are billed at 10×; a build-test run is about 10 minutes, a ship
+  about 20. The screenshot workflow is manual for the same reason.

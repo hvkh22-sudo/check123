@@ -26,6 +26,10 @@ struct AssistedCropView: View {
     /// Nothing is measured until the guides are placed. When we have a face-based suggestion
     /// they count as placed immediately; otherwise the user must drag first.
     @State private var hasAdjusted = false
+    /// The suggestion is applied once. `.task` runs again every time this screen reappears —
+    /// Back from Export, say — and used to snap the lines back onto Vision's guess, throwing
+    /// away whatever the user had dragged them to.
+    @State private var seeded = false
     @State private var rendered: UIImage?
 
     var body: some View {
@@ -130,8 +134,10 @@ struct AssistedCropView: View {
         .navigationTitle("Adjust")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            rendered = Self.render(image)
-            // Start on the detected head position when we have one.
+            if rendered == nil { rendered = Self.render(image) }
+            // Start on the detected head position when we have one — the first time only.
+            guard !seeded else { return }
+            seeded = true
             if let c = suggestedCrownY, let ch = suggestedChinY, ch > c {
                 crownY = CGFloat(c)
                 chinY = CGFloat(ch)

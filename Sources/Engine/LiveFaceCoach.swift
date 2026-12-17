@@ -226,10 +226,19 @@ final class LiveFaceCoach: NSObject, ObservableObject {
             return "Only you should be in the frame"
         }
 
-        let roll = abs((face.roll?.doubleValue ?? 0) * 180 / .pi)
-        let yaw = abs((face.yaw?.doubleValue ?? 0) * 180 / .pi)
-        if max(roll, yaw) > PassportRules.rollToleranceDeg {
-            return yaw > roll ? "Turn to face the camera" : "Straighten your head"
+        // A missing angle used to read as 0° — "straight". A non-finite one, which Vision can
+        // report, turned the comparison below into nonsense. The pose check is skipped for
+        // such a frame rather than failed: this coach only guides, and the still engine's
+        // tilt rule reports an unmeasured angle as "confirm yourself", never as a pass. Locking
+        // the shutter here instead would, on any device where the landmarks request does not
+        // populate the pose, lock it for good — something only a device can rule out.
+        if let rollRad = face.roll?.doubleValue, let yawRad = face.yaw?.doubleValue,
+           rollRad.isFinite, yawRad.isFinite {
+            let roll = abs(rollRad * 180 / .pi)
+            let yaw = abs(yawRad * 180 / .pi)
+            if max(roll, yaw) > PassportRules.rollToleranceDeg {
+                return yaw > roll ? "Turn to face the camera" : "Straighten your head"
+            }
         }
 
         if abs(face.boundingBox.midX - 0.5) > PassportRules.centeringTolerance {

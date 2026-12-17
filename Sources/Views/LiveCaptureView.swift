@@ -56,8 +56,15 @@ struct LiveCaptureView: View {
     }
 
     /// The one line shown in the capsule at the top of the screen.
+    ///
+    /// "Looks good" is a claim, and it used to be the default — shown over a dashed ring and a
+    /// locked shutter for the half-second before the first frame was analysed, and for as long
+    /// as the camera yielded no frames at all. It is now said only once the coach is ready.
     private var mainInstruction: String {
-        coach.hint ?? "Looks good — take the photo"
+        // The hint first: a flagged wall does not lock the shutter, so `isReady` can be true
+        // while there is still something to say about the background.
+        if let hint = coach.hint { return hint }
+        return coach.isReady ? "Looks good — take the photo" : "Looking for your face…"
     }
 
     /// Green only when the face *and* the wall pass. A flagged wall does not lock the

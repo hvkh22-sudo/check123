@@ -19,6 +19,7 @@ on:
 jobs:
   screenshots:
     runs-on: macos-26
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -94,7 +95,9 @@ jobs:
             echo "No SCREENSHOT_SAMPLE_B64_* secret is set — capturing the no-photo screens only."
             exit 0
           fi
-          printf '%s' "$joined" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/sample.jpg"
+          # `|| true` so a bad chunk reaches the readable error below instead of killing the
+          # `bash -e` step on the pipeline itself.
+          printf '%s' "$joined" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/sample.jpg" || true
           if ! file "$RUNNER_TEMP/sample.jpg" | grep -qiE 'jpeg|png'; then
             echo "::error::The assembled SCREENSHOT_SAMPLE_B64_* value is not a JPEG or PNG. Re-create the chunks."
             exit 1

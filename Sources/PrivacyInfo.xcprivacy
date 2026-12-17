@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  The app's privacy manifest, matching the App Store Connect answer "Data Not Collected".
+	  No tracking, no collected data types, and none of the APIs Apple requires a reason for
+	  (UserDefaults, file timestamps, system boot time, disk space, active keyboards) are
+	  used — PrivacyManifestTests pins the first two and a source grep guards the third.
+	-->
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array/>
+</dict>
+</plist>

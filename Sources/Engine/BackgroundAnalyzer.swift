@@ -44,6 +44,13 @@ enum BackgroundAnalyzer {
         /// needs device photographs (a tighter region raises the share of samples on the soft
         /// edge of the person mask, and could fail every photo on a clean wall).
         var regionOutlierFraction: Double? = nil
+        /// Whether a dimension that fails on its own authority failed — the wall too dark or
+        /// too coloured, or a share of foreign samples at or above the hard tier — regardless
+        /// of which message won the ranking below. The message is chosen by relative margin,
+        /// and a "not plain" margin is measured against a 2% budget, so a few per cent of
+        /// clutter outranked "too dark" at any darkness; the grade was then taken from the
+        /// message, and a wall that was plainly too dark was downgraded to advice.
+        var hardFailure: Bool = false
     }
 
     static func analyze(
@@ -108,6 +115,11 @@ enum BackgroundAnalyzer {
         let r: Double
         let g: Double
         let b: Double
+        /// Where the sample sits in the frame, as top-down fractions. The grid always fills
+        /// these in; synthetic samples in tests may leave them NaN, in which case the lighting
+        /// trend below cannot be removed and the statistic falls back to the raw values.
+        var x: Double = .nan
+        var y: Double = .nan
 
         var luminance: Double { 0.299 * r + 0.587 * g + 0.114 * b }
         var saturation: Double {
@@ -139,6 +151,9 @@ enum BackgroundAnalyzer {
     /// wall and half wardrobe puts the interpolated anchor in the empty space between them,
     /// leaving both halves equidistant from it and neither one an outlier.
     static func lowerMedian(_ values: [Double]) -> Double {
+        // The only caller guards for emptiness, but this is internal and reachable from tests;
+        // an empty input reports "could not measure" via NaN rather than trapping on index -1.
+        guard !values.isEmpty else { return .nan }
         let sorted = values.sorted()
         return sorted[(sorted.count - 1) / 2]
     }
@@ -163,17 +178,32 @@ enum BackgroundAnalyzer {
         let mean = lums.reduce(0, +) / n
         let variance = lums.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / n
 
-        let medianL = lowerMedian(lums)
-        let medianR = lowerMedian(samples.map { $0.r })
-        let medianG = lowerMedian(samples.map { $0.g })
-        let medianB = lowerMedian(samples.map { $0.b })
+        // Luminance with the lighting trend removed. A wall lit from one side is a smooth
+        // ramp; the band used to scale with that ramp's own spread and so could widen far
+        // enough to swallow a bed rail sitting in the middle of it — the adaptive band had a
+        // floor but no ceiling. Fitting a plane to the samples that look like the wall and
+        // measuring every sample against that plane leaves the ramp at zero while an object
+        // still stands out by its full height. The spread statistic below stays on the raw
+        // values on purpose: a steep ramp is still uneven lighting, and is reported as such.
+        let detrended = detrend(lums, samples: samples)
+        let medianL = lowerMedian(detrended)
 
-        let deviations = samples.map { s in
-            max(abs(s.luminance - medianL),
-                abs(s.r - medianR), abs(s.g - medianG), abs(s.b - medianB))
+        // Colour is compared as an offset from the sample's own luminance, so a grey ramp
+        // leaves it untouched while a curtain of the wall's brightness but another colour
+        // still shows. Channel values measured directly carried the ramp a second time.
+        let chroma = samples.map { s -> (r: Double, g: Double, b: Double) in
+            let l = s.luminance
+            return (s.r - l, s.g - l, s.b - l)
         }
-        let threshold = max(PassportRules.bgOutlierScale * lowerMedian(deviations),
-                            PassportRules.bgOutlierFloor)
+        let medianCr = lowerMedian(chroma.map { $0.r })
+        let medianCg = lowerMedian(chroma.map { $0.g })
+        let medianCb = lowerMedian(chroma.map { $0.b })
+
+        let deviations = samples.indices.map { i in
+            max(abs(detrended[i] - medianL),
+                abs(chroma[i].r - medianCr), abs(chroma[i].g - medianCg), abs(chroma[i].b - medianCb))
+        }
+        let threshold = band(for: deviations)
         let outliers = deviations.reduce(into: 0) { count, d in
             if d > threshold { count += 1 }
         }
@@ -183,6 +213,70 @@ enum BackgroundAnalyzer {
                      stdDev: variance.squareRoot(),
                      outlierFraction: Double(outliers) / n,
                      outlierThreshold: threshold)
+    }
+
+    /// The deviation a sample must exceed to count as "not the wall": a multiple of the
+    /// median deviation, floored so a flat wall keeps a usable band and capped so a varied
+    /// one cannot stretch the band until nothing is an outlier any more.
+    static func band(for deviations: [Double]) -> Double {
+        let scaled = PassportRules.bgOutlierScale * lowerMedian(deviations)
+        guard scaled.isFinite else { return PassportRules.bgOutlierFloor }
+        return max(min(scaled, PassportRules.bgOutlierBandMax), PassportRules.bgOutlierFloor)
+    }
+
+    /// Luminance with a fitted lighting plane subtracted, or the input unchanged when the
+    /// samples carry no positions or the fit is degenerate.
+    ///
+    /// The plane is fitted twice: first to the samples inside the raw median band — so that
+    /// a wardrobe filling half the frame is not "explained" as a gradient — and again to the
+    /// samples inside the residual band, which tightens the fit once the ramp is gone.
+    static func detrend(_ lums: [Double], samples: [Sample]) -> [Double] {
+        guard samples.count >= 3,
+              samples.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return lums }
+
+        let medianRaw = lowerMedian(lums)
+        let rawDeviations = lums.map { abs($0 - medianRaw) }
+        let rawBand = band(for: rawDeviations)
+        let wallLike = lums.indices.filter { rawDeviations[$0] <= rawBand }
+        guard let first = fitPlane(samples: samples, lums: lums, using: wallLike) else { return lums }
+
+        var residuals = lums.indices.map { lums[$0] - first.value(at: samples[$0]) }
+        let residualBand = band(for: residuals.map { abs($0) })
+        let inliers = residuals.indices.filter { abs(residuals[$0]) <= residualBand }
+        if let second = fitPlane(samples: samples, lums: lums, using: inliers) {
+            residuals = lums.indices.map { lums[$0] - second.value(at: samples[$0]) }
+        }
+        return residuals
+    }
+
+    /// `luminance ≈ a + b·x + c·y`, least squares over the chosen samples.
+    struct Plane {
+        let a: Double
+        let b: Double
+        let c: Double
+        func value(at s: Sample) -> Double { a + b * s.x + c * s.y }
+    }
+
+    /// Solves the 3 × 3 normal equations directly. A whisper of ridge regularisation keeps
+    /// the system solvable when every sample shares a row or a column (a constant axis makes
+    /// the plain system singular); it moves a well-conditioned fit by nothing measurable.
+    static func fitPlane(samples: [Sample], lums: [Double], using indices: [Int]) -> Plane? {
+        guard indices.count >= 3 else { return nil }
+        var n = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, syy = 0.0, sxy = 0.0
+        var sl = 0.0, sxl = 0.0, syl = 0.0
+        for i in indices {
+            let x = samples[i].x, y = samples[i].y, l = lums[i]
+            n += 1; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y
+            sl += l; sxl += x * l; syl += y * l
+        }
+        sxx += 1e-6; syy += 1e-6
+        let det = n * (sxx * syy - sxy * sxy) - sx * (sx * syy - sxy * sy) + sy * (sx * sxy - sxx * sy)
+        guard det.isFinite, abs(det) > 1e-12 else { return nil }
+        let a = (sl * (sxx * syy - sxy * sxy) - sx * (sxl * syy - sxy * syl) + sy * (sxl * sxy - sxx * syl)) / det
+        let b = (n * (sxl * syy - sxy * syl) - sl * (sx * syy - sxy * sy) + sy * (sx * syl - sxl * sy)) / det
+        let c = (n * (sxx * syl - sxl * sxy) - sx * (sx * syl - sxl * sy) + sl * (sx * sxy - sxx * sy)) / det
+        guard a.isFinite, b.isFinite, c.isFinite else { return nil }
+        return Plane(a: a, b: b, c: c)
     }
 
     /// Turns the statistics into a pass/fail and the one line the user reads.
@@ -223,9 +317,15 @@ enum BackgroundAnalyzer {
                           luminance: stats.luminance, reason: .plain,
                           outlierFraction: stats.outlierFraction)
         }
-        return Result(ok: false, message: worst.message,
-                      luminance: stats.luminance, reason: worst.reason,
-                      outlierFraction: stats.outlierFraction)
+        // The grade is decided here, on every dimension, not read back off the message.
+        let hard = stats.luminance < PassportRules.bgLuminanceMin
+            || stats.saturation > PassportRules.bgSaturationMax
+            || stats.outlierFraction >= PassportRules.bgOutlierFractionHard
+        var result = Result(ok: false, message: worst.message,
+                            luminance: stats.luminance, reason: worst.reason,
+                            outlierFraction: stats.outlierFraction)
+        result.hardFailure = hard
+        return result
     }
 
     /// Samples a grid of points over each region and keeps those the mask marks as
@@ -275,7 +375,7 @@ enum BackgroundAnalyzer {
                     let g = Double(ptr[off + 1]) / 255
                     let b = Double(ptr[off + 2]) / 255
 
-                    samples.append(Sample(r: r, g: g, b: b))
+                    samples.append(Sample(r: r, g: g, b: b, x: p.x, y: p.y))
                 }
             }
 

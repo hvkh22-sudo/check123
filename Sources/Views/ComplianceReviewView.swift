@@ -113,6 +113,9 @@ struct ComplianceReviewView: View {
             Image(systemName: bannerSymbol)
                 .font(.system(size: 40))
                 .foregroundStyle(bannerTint)
+                // The headline says it; VoiceOver would otherwise read "xmark octagon fill"
+                // before "Not ready — retake".
+                .accessibilityHidden(true)
             Text(bannerHeadline)
                 .font(.title3.bold())
                 .multilineTextAlignment(.center)
@@ -169,7 +172,9 @@ struct ComplianceReviewView: View {
 
     private func ruleRow(_ r: RuleResult, icon: String, color: Color) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).foregroundStyle(color)
+            // The section title ("Fix these", "Verified") already carries the status, so
+            // the glyph is decoration to VoiceOver.
+            Image(systemName: icon).foregroundStyle(color).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(r.message)
                 if let m = r.measured, let u = r.unit, m.isFinite {

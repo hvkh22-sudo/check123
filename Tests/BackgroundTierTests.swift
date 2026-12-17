@@ -16,10 +16,11 @@ final class BackgroundTierTests: XCTestCase {
 
     private func background(object: BackgroundAnalyzer.Sample,
                             covering fraction: Double,
+                            wall: BackgroundAnalyzer.Sample? = nil,
                             count: Int = 1000) -> [BackgroundAnalyzer.Sample] {
         let objectCount = Int((Double(count) * fraction).rounded())
         return Array(repeating: object, count: objectCount)
-             + Array(repeating: wall, count: count - objectCount)
+             + Array(repeating: wall ?? self.wall, count: count - objectCount)
     }
 
     private func result(_ samples: [BackgroundAnalyzer.Sample]) -> BackgroundAnalyzer.Result {
@@ -55,6 +56,32 @@ final class BackgroundTierTests: XCTestCase {
             for: notPlain(share: PassportRules.bgOutlierFractionHard)), .verifiedFail)
         XCTAssertEqual(VisionComplianceEngine.backgroundStatus(
             for: notPlain(share: PassportRules.bgOutlierFractionHard - 0.001)), .confirm)
+    }
+
+    /// The sentence is ranked by relative margin and "not plain" is measured against a 2%
+    /// budget, so 3% of clutter outranks any darkness — the wall below is at half the
+    /// brightness the rules allow, and the reason still reads "isn't plain". The grade must
+    /// not follow the sentence: a wall this dark is a verified failure whatever is on it.
+    func testADarkWallWithALittleClutterStillBlocks() {
+        let r = result(background(object: .init(r: 0.95, g: 0.95, b: 0.95), covering: 0.03,
+                                  wall: .init(r: 0.50, g: 0.50, b: 0.50)))
+        XCTAssertEqual(r.reason, .notPlain, "The ranking picks clutter — that is the trap.")
+        XCTAssertTrue(r.hardFailure)
+        XCTAssertEqual(VisionComplianceEngine.backgroundStatus(for: r), .verifiedFail)
+    }
+
+    func testAColouredWallWithALittleClutterStillBlocks() {
+        let r = result(background(object: .init(r: 0.10, g: 0.10, b: 0.11), covering: 0.06,
+                                  wall: .init(r: 0.55, g: 0.70, b: 0.95)))
+        XCTAssertEqual(r.reason, .notPlain)
+        XCTAssertEqual(VisionComplianceEngine.backgroundStatus(for: r), .verifiedFail)
+    }
+
+    /// Advice stays advice: a bright plain wall with a small share of clutter is not hard.
+    func testALittleClutterOnAGoodWallIsNotHard() {
+        let r = result(background(object: .init(r: 0.10, g: 0.10, b: 0.11), covering: 0.05))
+        XCTAssertFalse(r.hardFailure)
+        XCTAssertEqual(VisionComplianceEngine.backgroundStatus(for: r), .confirm)
     }
 
     /// The hard tier is also inside the range the advisory budget already flags — it is a

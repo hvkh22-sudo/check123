@@ -23,20 +23,39 @@ In **github.com/hvkh22-sudo/check123 → Settings → Environments → testfligh
 
 **Never send the `.p8` file, its contents, its base64 value, the Key ID, the Issuer ID, or any GitHub secret through AI chat, email, source control, or project documentation.** Keep the original `.p8` in an owner-controlled password manager or encrypted vault, and remove unsecured temporary copies after verifying the protected Environment secret.
 
-## Step 3 — Run the upload
-GitHub repo → **Actions** tab → **iOS CI** workflow → **Run workflow** (main branch). This runs the
-`ship-testflight` job: it creates the app record in App Store Connect if needed, builds, signs (automatic,
-via the API key), and uploads to TestFlight.
+## Step 3 — Run the upload (two clicks, both by the owner)
+1. GitHub repo → **Actions** tab → **iOS CI** workflow → **Run workflow** (main branch).
+   `build-test` runs first (≈10 min, no secrets).
+2. When it passes, the run shows **"ship-testflight — waiting for approval"**. Open the run →
+   **Review deployments** → tick **testflight** → **Approve and deploy**. Nothing is signed or
+   uploaded until this click; it is the owner's gate, and the `testflight` environment is configured
+   so only the owner can approve.
+3. `ship-testflight` then creates a distribution certificate and provisioning profile with the API key,
+   builds, and uploads. The build number is the Actions run number, so it never repeats.
+
+Before you run it: the app record must already exist in App Store Connect (an API key cannot create
+one), and the bundle id `com.appstudio.passcheck` must be registered in Apple Developer → Identifiers.
+Both are one-time.
 
 ## Step 4 — On the App Store Connect side
-- The build appears under **TestFlight** after processing (~5–15 min).
+- The build appears under **TestFlight** after processing (~5–15 min). Export compliance is already
+  answered in the build (`ITSAppUsesNonExemptEncryption = NO`), so no prompt should appear.
 - Add the owner's Apple ID as an **internal tester**; install **TestFlight** on the iPhone and accept the invite.
 
 ## If the upload job fails
-The job prints the error. Common ones:
-- **App name taken**: edit `fastlane/Fastfile` → `produce(app_name: "…")` to something unique.
-- **Signing / no distribution certificate**: ensure the API key role is App Manager; automatic signing with
-  `-allowProvisioningUpdates` should create it. If not, set up `fastlane match` (see fastlane docs).
-- **Export compliance**: first TestFlight build may ask about encryption — answer "No" (uses only standard/exempt crypto) in App Store Connect, or add `ITSAppUsesNonExemptEncryption = NO` to the app Info.plist.
+The raw fastlane log is withheld from the public Actions log on purpose. The job prints a **category**
+instead; look it up here:
+- **certificate-limit** — Apple allows a few distribution certificates per team and each ship creates
+  one. The job never revokes anything itself. Go to developer.apple.com → **Certificates** → revoke the
+  stale "Apple Distribution" entries made by CI (never one that a Mac still uses), then approve a
+  re-run. Long-term fix: a stable signing identity in a secret store (`fastlane match`).
+- **bundle-id** — register `com.appstudio.passcheck` under Identifiers; CI will not create it.
+- **authentication** — one of the three environment secrets is wrong or the API key was revoked.
+  Re-create the key (Step 1) and re-add all three secrets.
+- **build-number** — the run number was already used (only possible after a manual upload). Re-run.
+- **app-store-validation** — Apple rejected the binary itself; the fastlane log on the runner is gone,
+  so re-run once, then raise it in the studio chat with the run link.
+- **provisioning-profile / xcode-scheme-or-build / ruby-or-fastlane-startup** — a config problem;
+  raise it in the studio chat with the run link.
 
-Copy any error back to the studio chat and the app agent will fix the config and you re-run.
+Paste the run link (and the category) into the studio chat; the app agent fixes the config and you re-run.
